@@ -1,12 +1,189 @@
-<DOCTYPE! HTML>
+<!DOCTYPE html>
+<html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Temecula Weather Service</title>
   <link rel="icon" href="favicon.png" sizes="32x32">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: #111;
+      background: #fff;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    header {
+      height: 33px;
+      padding: 7px 6px;
+      border-bottom: 1px solid #888;
+      font-size: 14px;
+      line-height: 18px;
+    }
+    main { width: 100%; }
+    .coming-soon {
+      min-height: 151px;
+      border: 1px solid #555;
+      padding: 39px 14px 28px;
+    }
+    .coming-soon h1 {
+      margin: 0 0 11px;
+      font-size: clamp(25px, 5vw, 32px);
+      line-height: 1.15;
+      font-weight: 400;
+    }
+    .coming-soon p {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.35;
+    }
+    .forecast-wrap {
+      padding: 9px 10px 18px;
+      overflow-x: auto;
+    }
+    #forecast {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      gap: 12px;
+      min-width: 0;
+    }
+    .period {
+      min-width: 0;
+      font-size: 12px;
+      line-height: 1.12;
+    }
+    .period img {
+      display: block;
+      width: 100%;
+      height: 54px;
+      object-fit: cover;
+      background: #e9eef2;
+    }
+    .period .high {
+      margin-top: 2px;
+      white-space: nowrap;
+    }
+    .period .summary {
+      margin-top: 1px;
+      overflow-wrap: anywhere;
+    }
+    #status {
+      margin: 0 10px 8px;
+      color: #555;
+      font-size: 12px;
+    }
+    #refresh {
+      margin: 0 10px 10px;
+      padding: 5px 9px;
+      border: 1px solid #888;
+      background: white;
+      border-radius: 3px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    @media (max-width: 600px) {
+      .coming-soon { min-height: 151px; }
+      #forecast {
+        grid-auto-columns: 52px;
+        gap: 24px;
+        min-width: max-content;
+      }
+      .period { width: 52px; }
+      .period img { height: 54px; }
+      .forecast-wrap { padding-right: 10px; }
+    }
+    @media (min-width: 601px) {
+      .period { max-width: 150px; }
+    }
+  </style>
 </head>
-<body> 
-<h1>Temecula Weather Service</h1>
-  <div id="buttons">
-    <button>Weather in Temecula</button>
-  </div>
+<body>
+  <header>Temecula Weather Service</header>
+
+  <main>
+    <section class="coming-soon">
+      <h1>Something new is coming.</h1>
+      <p>This website is in development, check back later.</p>
+    </section>
+
+    <section class="forecast-wrap" aria-label="Seven day Temecula forecast">
+      <div id="forecast"></div>
+    </section>
+    <p id="status" role="status">Loading Temecula forecast...</p>
+    <button id="refresh" type="button">Refresh forecast</button>
+  </main>
+
+  <script>
+    // Central Temecula, California.
+    const LAT = 33.4936;
+    const LON = -117.1484;
+    const forecastElement = document.getElementById("forecast");
+    const statusElement = document.getElementById("status");
+    const refreshButton = document.getElementById("refresh");
+
+    async function getJson(url) {
+      const response = await fetch(url, {
+        headers: { Accept: "application/geo+json" }
+      });
+      if (!response.ok) throw new Error(`NWS request failed (${response.status})`);
+      return response.json();
+    }
+
+    function addPeriod(period) {
+      const card = document.createElement("article");
+      card.className = "period";
+
+      const image = document.createElement("img");
+      image.src = period.icon;
+      image.alt = period.shortForecast || "Forecast weather icon";
+      image.loading = "lazy";
+
+      const high = document.createElement("div");
+      high.className = "high";
+      const isDay = period.isDaytime;
+      high.textContent = `${isDay ? "High" : "Low"}: ${period.temperature}° ${period.temperatureUnit}`;
+
+      const summary = document.createElement("div");
+      summary.className = "summary";
+      summary.textContent = period.shortForecast || "Forecast unavailable";
+
+      card.append(image, high, summary);
+      forecastElement.append(card);
+    }
+
+    async function loadForecast() {
+      refreshButton.disabled = true;
+      statusElement.textContent = "Loading Temecula forecast...";
+      forecastElement.replaceChildren();
+
+      try {
+        const point = await getJson(`https://api.weather.gov/points/${LAT},${LON}`);
+        const forecastUrl = point.properties?.forecast;
+        if (!forecastUrl) throw new Error("No forecast grid was returned for Temecula.");
+
+        const data = await getJson(forecastUrl);
+        const periods = data.properties?.periods || [];
+        if (!periods.length) throw new Error("No forecast periods were returned.");
+
+        // Show the next seven daytime periods, with their NWS forecast icons.
+        const daytime = periods.filter(period => period.isDaytime).slice(0, 7);
+        const selected = daytime.length === 7 ? daytime : periods.slice(0, 7);
+        selected.forEach(addPeriod);
+
+        statusElement.textContent =
+          `7-day forecast for central Temecula · Updated ${new Date(data.properties.updated).toLocaleString()}`;
+      } catch (error) {
+        console.error(error);
+        statusElement.textContent =
+          `Forecast unavailable: ${error.message}. Try refreshing in a moment.`;
+      } finally {
+        refreshButton.disabled = false;
+      }
+    }
+
+    refreshButton.addEventListener("click", loadForecast);
+    loadForecast();
+  </script>
 </body>
+</html>
