@@ -53,6 +53,10 @@
       font-size: 12px;
       line-height: 1.12;
     }
+    .period .day {
+      margin-bottom: 3px;
+      font-weight: bold;
+    }
     .period img {
       display: block;
       width: 75%;
@@ -132,6 +136,13 @@
       const card = document.createElement("article");
       card.className = "period";
 
+      const day = document.createElement("div");
+      day.className = "day";
+      day.textContent = new Date(period.startTime).toLocaleDateString("en-US", {
+        weekday: "short",
+        timeZone: "America/Los_Angeles"
+      });
+
       const image = document.createElement("img");
       image.src = period.icon;
       image.alt = period.shortForecast || "Forecast weather icon";
@@ -146,7 +157,7 @@
       summary.className = "summary";
       summary.textContent = period.shortForecast || "Forecast unavailable";
 
-      card.append(image, high, summary);
+      card.append(day, image, high, summary);
       forecastElement.append(card);
     }
 
