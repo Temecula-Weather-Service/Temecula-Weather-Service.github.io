@@ -80,8 +80,7 @@ export default {
         const row = await env.DB.prepare(
           "SELECT flight_id, sequence, timestamp, latitude, longitude, temperature_c, pressure_hpa, altitude_m, gas_raw, rssi_dbm, snr_db FROM telemetry ORDER BY timestamp DESC, id DESC LIMIT 1"
         ).first();
-        const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM telemetry").first();
-        return json({ ok: true, latest: row || null, packet_count: count?.count || 0 });
+        return json({ ok: true, latest: row || null });
       } catch {
         return json({ ok: false, error: "Database read failed" }, 500);
       }
