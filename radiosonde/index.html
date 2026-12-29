@@ -104,7 +104,7 @@
     const API_BASE = "https://api.temeculaweatherservice.com";
     const POLL_MS = 2000;
     const $ = id => document.getElementById(id);
-    const fmt = (v, digits=1) => Number.isFinite(Number(v)) ? Number(v).toFixed(digits) : "—";
+    const fmt = (v, digits=1) => v == null || v === "" || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(digits);
     const map = L.map("map", {zoomControl:true}).setView([33.4936,-117.1484], 8);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
