@@ -102,7 +102,7 @@
   <script>
     // Set this to the deployed Cloudflare Worker URL when the API is created.
     const API_BASE = "https://api.temeculaweatherservice.com";
-    const POLL_MS = 2000;
+    const POLL_MS = 10000;\n    const HISTORY_REFRESH_MS = 60000;
     const $ = id => document.getElementById(id);
     const fmt = (v, digits=1) => v == null || v === "" || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(digits);
     const map = L.map("map", {zoomControl:true}).setView([33.4936,-117.1484], 8);
@@ -112,7 +112,7 @@
     const track = L.polyline([], {color:"#43c6e8",weight:3,opacity:.9}).addTo(map);
     const marker = L.circleMarker([33.4936,-117.1484], {radius:8,color:"#06111d",weight:2,fillColor:"#43c6e8",fillOpacity:1}).addTo(map);
     marker.bindPopup("Radiosonde position");
-    let hasFix = false, samples = [], packetCount = 0, lastSequence = null;
+    let hasFix = false, samples = [], packetCount = 0, lastHistoryFetch = 0;
 
     function makeChart(id, label, color) {
       return new Chart($(id), {type:"line",data:{labels:[],datasets:[{label,data:[],borderColor:color,backgroundColor:color+"22",fill:true,tension:.22,pointRadius:0,borderWidth:2}]},
@@ -158,21 +158,31 @@
     }
     async function refresh() {
       try {
-        const [latestRes,historyRes] = await Promise.all([
-          fetch(API_BASE+"/latest",{cache:"no-store"}),
-          fetch(API_BASE+"/history?limit=240",{cache:"no-store"})
-        ]);
-        if (!latestRes.ok || !historyRes.ok) throw new Error("API returned HTTP "+(!latestRes.ok?latestRes.status:historyRes.status));
+        const latestRes = await fetch(API_BASE+"/latest",{cache:"no-store"});
+        if (!latestRes.ok) throw new Error("API returned HTTP "+latestRes.status);
         const latestData = await latestRes.json();
-        const historyData = await historyRes.json();
-        const latest = latestData.latest ?? latestData;
-        samples = Array.isArray(historyData.samples) ? historyData.samples : [];
-        packetCount = latestData.packet_count ?? packetCount;
-        updateUI(latest);
-        updateChart(tempChart,"temperature_c");
-        updateChart(altChart,"altitude_m");
-        setStatus(true,"Receiving live telemetry");
-        $("notice").hidden = true;
+        const latest = latestData.latest ?? null;
+
+        if (Date.now() - lastHistoryFetch >= HISTORY_REFRESH_MS || samples.length === 0) {
+          const historyRes = await fetch(API_BASE+"/history?limit=240",{cache:"no-store"});
+          if (!historyRes.ok) throw new Error("History API returned HTTP "+historyRes.status);
+          const historyData = await historyRes.json();
+          samples = Array.isArray(historyData.samples) ? historyData.samples : [];
+          lastHistoryFetch = Date.now();
+          updateChart(tempChart,"temperature_c");
+          updateChart(altChart,"altitude_m");
+        }
+
+        if (latest) {
+          packetCount = latest.sequence ?? packetCount;
+          updateUI(latest);
+          setStatus(true,"Receiving live telemetry");
+          $("notice").hidden = true;
+        } else {
+          setStatus(false,"API online · waiting for first packet");
+          $("notice").hidden = false;
+          $("notice").textContent = "The telemetry API is online, but no radiosonde packets have been received yet.";
+        }
       } catch (error) {
         setStatus(false,hasFix ? "Telemetry connection lost" : "Waiting for telemetry API");
         $("notice").hidden = false;
