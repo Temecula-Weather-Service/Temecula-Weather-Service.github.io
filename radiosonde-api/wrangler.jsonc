@@ -6,8 +6,8 @@
   "workers_dev": true,
   "routes": [
     {
-      "pattern": "api.temeculaweatherservice.com/*",
-      "zone_name": "temeculaweatherservice.com"
+      "pattern": "api.temeculaweatherservice.com",
+      "custom_domain": true
     }
   ],
   "d1_databases": [
