@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>Radiosonde Tracker | Temecula Weather Service</title>
+  <meta name="description" content="Live weather balloon telemetry and flight tracking from Temecula Weather Service.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <style>
+    :root{color-scheme:dark;--bg:#080e19;--panel:#111b2b;--panel2:#0c1523;--line:#243247;--text:#e8eef7;--muted:#91a2b8;--cyan:#43c6e8;--green:#48d597;--amber:#f2bd59;--red:#ff7373}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+    a{color:var(--cyan);text-decoration:none}
+    .top{height:58px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 max(18px,calc((100vw - 1440px)/2));background:#0b1422}
+    .brand{font-weight:700;letter-spacing:.02em}.brand span{color:var(--cyan)}
+    .topright{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:12px}
+    .wrap{max-width:1440px;margin:auto;padding:22px 18px 36px}
+    .heading{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:18px}
+    h1{font-size:25px;line-height:1.2;margin:0 0 5px}.sub{color:var(--muted);font-size:13px}
+    .status{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:99px;padding:7px 11px;color:var(--muted);white-space:nowrap}
+    .dot{width:8px;height:8px;border-radius:50%;background:#718096}.dot.live{background:var(--green);box-shadow:0 0 10px #48d59788}.dot.warn{background:var(--amber)}
+    .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:12px}
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-width:0}
+    .metric{padding:15px 16px}.label{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}
+    .value{font-size:27px;font-weight:650;letter-spacing:-.035em;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .unit{font-size:13px;color:var(--muted);font-weight:500;margin-left:4px}.hint{font-size:11px;color:var(--muted);margin-top:4px}
+    .main-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(300px,.85fr);gap:12px}
+    .panel-head{display:flex;justify-content:space-between;align-items:center;padding:13px 15px;border-bottom:1px solid var(--line);gap:12px}
+    .panel-title{font-size:13px;font-weight:650}.panel-meta{font-size:11px;color:var(--muted)}
+    #map{height:410px;background:#101a29;border-radius:0 0 12px 12px}
+    .side{display:grid;grid-template-rows:auto auto 1fr;gap:12px}
+    .details{padding:14px 15px}.kv{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #223044}.kv:last-child{border:0}.kv span:first-child{color:var(--muted)}
+    .kv strong{font-weight:600;text-align:right;overflow-wrap:anywhere}
+    .chart-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+    .chart{height:210px;padding:12px 14px 8px}.chart canvas{width:100%;height:155px}
+    .actions{display:flex;gap:8px;align-items:center}
+    button{background:#17263a;color:var(--text);border:1px solid #31445d;border-radius:7px;padding:7px 10px;font:inherit;font-size:12px;cursor:pointer}
+    button:hover{border-color:var(--cyan)}button:disabled{opacity:.5;cursor:wait}
+    .notice{margin-top:12px;padding:12px 14px;border:1px solid #6b542a;background:#2a2112;border-radius:9px;color:#e8cc91;font-size:12px}
+    .footer{display:flex;justify-content:space-between;gap:12px;margin-top:16px;color:var(--muted);font-size:11px}
+    @media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.main-grid{grid-template-columns:1fr}.side{grid-template-columns:1fr 1fr;grid-template-rows:auto}.side .card:last-child{grid-column:1/-1}}
+    @media(max-width:560px){.wrap{padding:17px 11px 28px}.top{padding:0 12px}.topright .desktop{display:none}.heading{align-items:flex-start;flex-direction:column}h1{font-size:22px}.grid{gap:8px}.metric{padding:12px}.value{font-size:23px}.side{grid-template-columns:1fr}#map{height:340px}.chart-grid{grid-template-columns:1fr}.chart{height:200px}.footer{flex-direction:column}}
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">TEMECULA <span>WEATHER SERVICE</span></div>
+    <div class="topright"><span class="desktop">ATMOSPHERIC OBSERVATIONS</span><a href="/">Main website</a></div>
+  </header>
+  <main class="wrap">
+    <section class="heading">
+      <div><h1>Radiosonde Tracker</h1><div class="sub">Live balloon telemetry · Experimental flight tracking</div></div>
+      <div class="status"><i id="statusDot" class="dot"></i><span id="connection">Waiting for telemetry</span></div>
+    </section>
+
+    <section class="grid" aria-label="Latest measurements">
+      <article class="card metric"><div class="label">Temperature</div><div class="value" id="temperature">—<span class="unit">°C</span></div><div class="hint">Onboard sensor</div></article>
+      <article class="card metric"><div class="label">Pressure</div><div class="value" id="pressure">—<span class="unit">hPa</span></div><div class="hint">Onboard sensor</div></article>
+      <article class="card metric"><div class="label">Altitude</div><div class="value" id="altitude">—<span class="unit">m</span></div><div class="hint">GPS / calculated altitude</div></article>
+      <article class="card metric"><div class="label">Gas sensor</div><div class="value" id="gas">—</div><div class="hint">Raw sensor reading</div></article>
+    </section>
+
+    <section class="main-grid">
+      <article class="card">
+        <div class="panel-head"><div><div class="panel-title">Flight position</div><div class="panel-meta" id="coordinates">Waiting for GPS coordinates</div></div><div class="actions"><button id="centerBtn" type="button">Center map</button></div></div>
+        <div id="map" role="application" aria-label="Radiosonde GPS map"></div>
+      </article>
+      <aside class="side">
+        <article class="card">
+          <div class="panel-head"><div class="panel-title">Radio link</div><div class="panel-meta">Ground receiver</div></div>
+          <div class="details">
+            <div class="kv"><span>RSSI</span><strong id="rssi">— dBm</strong></div>
+            <div class="kv"><span>SNR</span><strong id="snr">— dB</strong></div>
+            <div class="kv"><span>Sequence</span><strong id="sequence">—</strong></div>
+            <div class="kv"><span>Packets received</span><strong id="packets">—</strong></div>
+          </div>
+        </article>
+        <article class="card">
+          <div class="panel-head"><div class="panel-title">Flight information</div></div>
+          <div class="details">
+            <div class="kv"><span>Flight ID</span><strong id="flight">—</strong></div>
+            <div class="kv"><span>Last packet</span><strong id="lastPacket">—</strong></div>
+            <div class="kv"><span>Latitude</span><strong id="lat">—</strong></div>
+            <div class="kv"><span>Longitude</span><strong id="lon">—</strong></div>
+          </div>
+        </article>
+      </aside>
+    </section>
+
+    <section class="chart-grid">
+      <article class="card"><div class="panel-head"><div class="panel-title">Temperature history</div><div class="panel-meta">°C</div></div><div class="chart"><canvas id="tempChart"></canvas></div></article>
+      <article class="card"><div class="panel-head"><div class="panel-title">Altitude history</div><div class="panel-meta">metres</div></div><div class="chart"><canvas id="altChart"></canvas></div></article>
+    </section>
+
+    <div class="notice" id="notice">Telemetry API has not been configured yet. The dashboard is online, but it will show live readings once the Cloudflare API and ground station are deployed.</div>
+    <div class="footer"><span>Temecula Weather Service · Radiosonde telemetry</span><span id="updated">No telemetry received</span></div>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script>
+    // Set this to the deployed Cloudflare Worker URL when the API is created.
+    const API_BASE = "https://api.temeculaweatherservice.com";
+    const POLL_MS = 2000;
+    const $ = id => document.getElementById(id);
+    const fmt = (v, digits=1) => Number.isFinite(Number(v)) ? Number(v).toFixed(digits) : "—";
+    const map = L.map("map", {zoomControl:true}).setView([33.4936,-117.1484], 8);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(map);
+    const track = L.polyline([], {color:"#43c6e8",weight:3,opacity:.9}).addTo(map);
+    const marker = L.circleMarker([33.4936,-117.1484], {radius:8,color:"#06111d",weight:2,fillColor:"#43c6e8",fillOpacity:1}).addTo(map);
+    marker.bindPopup("Radiosonde position");
+    let hasFix = false, samples = [], packetCount = 0, lastSequence = null;
+
+    function makeChart(id, label, color) {
+      return new Chart($(id), {type:"line",data:{labels:[],datasets:[{label,data:[],borderColor:color,backgroundColor:color+"22",fill:true,tension:.22,pointRadius:0,borderWidth:2}]},
+        options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false}},scales:{x:{display:false},y:{grid:{color:"#26364a"},ticks:{color:"#91a2b8",maxTicksLimit:5}}}}});
+    }
+    const tempChart = makeChart("tempChart","Temperature","#43c6e8");
+    const altChart = makeChart("altChart","Altitude","#48d597");
+
+    function setStatus(live, text) {
+      $("statusDot").className = "dot" + (live ? " live" : "");
+      $("connection").textContent = text;
+    }
+    function updateChart(chart, key) {
+      const points = samples.filter(x => Number.isFinite(Number(x[key])));
+      chart.data.labels = points.map(x => new Date(x.timestamp).toLocaleTimeString());
+      chart.data.datasets[0].data = points.map(x => Number(x[key]));
+      chart.update("none");
+    }
+    function updateUI(latest) {
+      if (!latest) return;
+      $("temperature").innerHTML = fmt(latest.temperature_c) + '<span class="unit">°C</span>';
+      $("pressure").innerHTML = fmt(latest.pressure_hpa,2) + '<span class="unit">hPa</span>';
+      $("altitude").innerHTML = fmt(latest.altitude_m,0) + '<span class="unit">m</span>';
+      $("gas").textContent = latest.gas_raw ?? "—";
+      $("rssi").textContent = latest.rssi_dbm == null ? "— dBm" : fmt(latest.rssi_dbm,0)+" dBm";
+      $("snr").textContent = latest.snr_db == null ? "— dB" : fmt(latest.snr_db,1)+" dB";
+      $("sequence").textContent = latest.sequence ?? "—";
+      $("packets").textContent = packetCount.toLocaleString();
+      $("flight").textContent = latest.flight_id || "—";
+      $("lastPacket").textContent = latest.timestamp ? new Date(latest.timestamp).toLocaleTimeString() : "—";
+      $("lat").textContent = fmt(latest.latitude,5);
+      $("lon").textContent = fmt(latest.longitude,5);
+      $("coordinates").textContent = Number.isFinite(Number(latest.latitude)) && Number.isFinite(Number(latest.longitude))
+        ? Number(latest.latitude).toFixed(5)+", "+Number(latest.longitude).toFixed(5) : "GPS fix unavailable";
+      if (Number.isFinite(Number(latest.latitude)) && Number.isFinite(Number(latest.longitude))) {
+        const pos = [Number(latest.latitude),Number(latest.longitude)];
+        marker.setLatLng(pos);
+        track.setLatLngs(samples.filter(x => Number.isFinite(Number(x.latitude)) && Number.isFinite(Number(x.longitude))).map(x => [Number(x.latitude),Number(x.longitude)]));
+        if (!hasFix) map.setView(pos,10);
+        hasFix = true;
+      }
+      $("updated").textContent = "Last update: " + new Date().toLocaleTimeString();
+    }
+    async function refresh() {
+      try {
+        const [latestRes,historyRes] = await Promise.all([
+          fetch(API_BASE+"/latest",{cache:"no-store"}),
+          fetch(API_BASE+"/history?limit=240",{cache:"no-store"})
+        ]);
+        if (!latestRes.ok || !historyRes.ok) throw new Error("API returned HTTP "+(!latestRes.ok?latestRes.status:historyRes.status));
+        const latestData = await latestRes.json();
+        const historyData = await historyRes.json();
+        const latest = latestData.latest ?? latestData;
+        samples = Array.isArray(historyData.samples) ? historyData.samples : [];
+        packetCount = latestData.packet_count ?? packetCount;
+        updateUI(latest);
+        updateChart(tempChart,"temperature_c");
+        updateChart(altChart,"altitude_m");
+        setStatus(true,"Receiving live telemetry");
+        $("notice").hidden = true;
+      } catch (error) {
+        setStatus(false,hasFix ? "Telemetry connection lost" : "Waiting for telemetry API");
+        $("notice").hidden = false;
+        $("notice").textContent = "Telemetry is not currently available ("+error.message+"). The dashboard will retry automatically.";
+      }
+    }
+    $("centerBtn").addEventListener("click",()=>{if(hasFix) map.setView(marker.getLatLng(),10);else map.setView([33.4936,-117.1484],8);});
+    refresh();
+    setInterval(refresh,POLL_MS);
+  </script>
+</body>
+</html>
