@@ -34,7 +34,20 @@
     .warning-detail h2 { margin:0 36px 14px 0; font-size:19px; }
     .warning-detail .detail-close { position:absolute; top:12px; right:12px; width:29px; height:29px; border-radius:50%; font-size:19px; }
     .warning-detail p { white-space:pre-wrap; line-height:1.45; font-size:13px; }
-    #alerts-list { padding:10px; max-width:900px; }
+    .alerts-layout { display:grid; grid-template-columns:minmax(0,1fr) 340px; height:min(76vh,760px); min-height:480px; border-top:1px solid #bbb; }
+    #alerts-map { min-width:0; min-height:0; background:#20252b; }
+    .alerts-sidebar { min-width:0; display:flex; flex-direction:column; border-left:1px solid #aaa; background:#fff; }
+    .alerts-sidebar-head { padding:12px; border-bottom:1px solid #ccc; }
+    .alerts-sidebar-head h2 { margin:0 0 4px; font-size:16px; }
+    .alerts-sidebar-head p { margin:0; color:#555; font-size:12px; }
+    #alerts-list { flex:1; min-height:0; overflow:auto; padding:10px; }
+    .warning-card.selected { background:#f1f5fa; border-color:#657b91; }
+    @media (max-width:700px) {
+      .alerts-layout { grid-template-columns:1fr; grid-template-rows:minmax(260px,48vh) minmax(220px,1fr); height:auto; min-height:0; }
+      #alerts-map { min-height:260px; }
+      .alerts-sidebar { border-left:0; border-top:1px solid #aaa; min-height:250px; }
+      #alerts-list { max-height:330px; }
+    }
     .forecast-wrap { padding:9px 10px 18px; overflow-x:auto; }
     #forecast { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:12px; min-width:0; }
     .period { min-width:0; font-size:12px; line-height:1.12; }
@@ -115,8 +128,16 @@
     </section>
 
     <section class="tab-panel" id="alerts-panel" role="tabpanel" aria-labelledby="alerts-tab" hidden>
-      <p id="alerts-status" style="margin:10px;color:#555;font-size:12px">Loading active warnings...</p>
-      <div id="alerts-list" aria-live="polite"></div>
+      <div class="alerts-layout">
+        <div id="alerts-map" aria-label="Map of active weather alerts"></div>
+        <aside class="alerts-sidebar">
+          <div class="alerts-sidebar-head">
+            <h2>Active alerts</h2>
+            <p id="alerts-status" role="status">Loading active warnings...</p>
+          </div>
+          <div id="alerts-list" aria-live="polite"></div>
+        </aside>
+      </div>
     </section>
   </main>
 
@@ -198,8 +219,9 @@
         if (!outlookLoaded) loadOutlook();
       }
       if (which === "alerts") {
+        if (!alertsMap) initAlertsMap();
+        else setTimeout(() => alertsMap.resize(), 80);
         renderAlertsList();
-        if (!outlookMap) initOutlookMap();
       }
     }
     forecastTab.addEventListener("click", () => selectTab("forecast"));
@@ -215,6 +237,8 @@
     };
     const mapKey = "BWnaTi4zS1Ltf0L1UPmr";
     let outlookMap = null;
+    let alertsMap = null;
+    let alertsMapLoaded = false;
     let outlookLoaded = false;
     let selectedDay = 1;
     let selectedType = "categorical";
@@ -314,7 +338,20 @@
         const effective = document.createElement("p");
         effective.textContent = "Effective: " + formatWarningTime(p.effective);
         card.append(heading, expiry, effective);
-        card.addEventListener("click", () => openWarningDetails(feature));
+        card.addEventListener("click", () => {
+          document.querySelectorAll(".warning-card").forEach(item => item.classList.remove("selected"));
+          card.classList.add("selected");
+          if (alertsMap && feature.geometry) {
+            const bounds = new maplibregl.LngLatBounds();
+            const addCoords = coords => {
+              if (typeof coords[0] === "number" && typeof coords[1] === "number") bounds.extend(coords);
+              else coords.forEach(addCoords);
+            };
+            addCoords(feature.geometry.coordinates);
+            if (!bounds.isEmpty()) alertsMap.fitBounds(bounds, { padding:55, maxZoom:9, duration:650 });
+          }
+          openWarningDetails(feature);
+        });
         list.append(card);
       }
     }
@@ -380,6 +417,75 @@
       }
     }
 
+    function syncWarningMap(map, data, prefix) {
+      if (!map || !map.isStyleLoaded()) return;
+      const sourceId = `tws-active-warnings-${prefix}`;
+      const ids = {
+        fill:`tws-${prefix}-warning-fill`, halo:`tws-${prefix}-warning-halo`,
+        severe:`tws-${prefix}-warning-severe`, watch:`tws-${prefix}-warning-watch`,
+        tornado:`tws-${prefix}-warning-tornado`, sws:`tws-${prefix}-warning-sws`,
+        marine:`tws-${prefix}-warning-marine`, other:`tws-${prefix}-warning-other`
+      };
+      if (map.getSource(sourceId)) {
+        map.getSource(sourceId).setData(data);
+        return;
+      }
+      map.addSource(sourceId, {type:"geojson",data});
+      map.addLayer({id:ids.fill,type:"fill",source:sourceId,paint:{
+        "fill-color":["match",["get","_tws_warning_type"],"severe-watch","#ff2020","severe-warning","#ff2020","tornado-warning","#ff1493","special-weather-statement","#8ed8ff","special-marine-warning","#ff8c00","#ffd54f"],
+        "fill-opacity":0.13
+      }});
+      map.addLayer({id:ids.halo,type:"line",source:sourceId,filter:["==",["get","_tws_warning_type"],"severe-warning"],paint:{"line-color":"#000","line-width":6}});
+      map.addLayer({id:ids.severe,type:"line",source:sourceId,filter:["==",["get","_tws_warning_type"],"severe-warning"],paint:{"line-color":"#ff2020","line-width":2.8}});
+      map.addLayer({id:ids.watch,type:"line",source:sourceId,filter:["==",["get","_tws_warning_type"],"severe-watch"],paint:{"line-color":"#ff2020","line-width":2.6,"line-dasharray":[1.2,1.8]}});
+      map.addLayer({id:ids.tornado,type:"line",source:sourceId,filter:["==",["get","_tws_warning_type"],"tornado-warning"],paint:{"line-color":"#ff1493","line-width":2.8}});
+      map.addLayer({id:ids.sws,type:"line",source:sourceId,filter:["==",["get","_tws_warning_type"],"special-weather-statement"],paint:{"line-color":"#fff","line-width":2.2}});
+      map.addLayer({id:ids.marine,type:"line",source:sourceId,filter:["==",["get","_tws_warning_type"],"special-marine-warning"],paint:{"line-color":"#ff8c00","line-width":2.8}});
+      map.addLayer({id:ids.other,type:"line",source:sourceId,filter:["==",["get","_tws_warning_type"],"other-warning"],paint:{"line-color":"#ffd54f","line-width":1.8}});
+      map.on("click", ids.fill, event => {
+        const feature = event.features?.[0];
+        if (!feature) return;
+        if (currentWarningPopup) currentWarningPopup.remove();
+        const p = feature.properties || {};
+        const node = document.createElement("div");
+        node.className = "warning-popup";
+        const heading = document.createElement("h3");
+        heading.textContent = warningTypeName(p);
+        const close = document.createElement("button");
+        close.className = "warning-popup-close"; close.type = "button"; close.textContent = "×";
+        close.addEventListener("click", () => currentWarningPopup?.remove());
+        const top = document.createElement("div"); top.className = "warning-popup-head"; top.append(heading,close);
+        node.append(top);
+        for (const hazard of warningHazards(p)) { const line=document.createElement("p"); line.textContent=hazard; node.append(line); }
+        const expiry=document.createElement("p"); expiry.textContent="Expires: "+remainingWarningTime(p.expires);
+        const more=document.createElement("button"); more.className="warning-more"; more.type="button"; more.textContent="☰";
+        more.addEventListener("click",()=>openWarningDetails({properties:p}));
+        node.append(expiry,more);
+        currentWarningPopup = new maplibregl.Popup({closeButton:false,closeOnClick:false,maxWidth:"320px"}).setLngLat(event.lngLat).setDOMContent(node).addTo(map);
+      });
+      for (const id of Object.values(ids)) {
+        map.on("mouseenter",id,()=>{map.getCanvas().style.cursor="pointer";});
+        map.on("mouseleave",id,()=>{map.getCanvas().style.cursor="";});
+      }
+    }
+
+    function initAlertsMap() {
+      alertsMap = new maplibregl.Map({
+        container:"alerts-map",
+        style:`https://api.maptiler.com/maps/satellite/style.json?key=${mapKey}`,
+        center:[-117.5,34.1], zoom:6.2, minZoom:3, maxZoom:13
+      });
+      alertsMap.addControl(new maplibregl.NavigationControl(),"top-right");
+      alertsMap.addControl(new maplibregl.ScaleControl({unit:"imperial"}),"bottom-left");
+      alertsMap.on("load",()=>{
+        alertsMapLoaded=true;
+        syncWarningMap(alertsMap,{type:"FeatureCollection",features:activeWarnings},"alerts");
+        setTimeout(()=>alertsMap.resize(),80);
+        loadWarnings();
+      });
+      alertsMap.on("error",event=>console.warn("Alerts map error:",event.error||event));
+    }
+
     async function loadWarnings() {
       const status = document.getElementById("warning-status");
       try {
@@ -402,81 +508,8 @@
         activeWarnings = data.features;
         renderAlertsList();
 
-        const sourceId = "tws-active-warnings";
-        if (outlookMap.getSource(sourceId)) {
-          outlookMap.getSource(sourceId).setData(data);
-        } else {
-          outlookMap.addSource(sourceId, { type:"geojson", data });
-
-          outlookMap.addLayer({
-            id:"tws-warning-fill",
-            type:"fill",
-            source:sourceId,
-            paint:{
-              "fill-color":["match",["get","_tws_warning_type"],
-                "severe-watch","#ff2020",
-                "severe-warning","#ff2020",
-                "tornado-warning","#ff1493",
-                "special-weather-statement","#8ed8ff",
-                "special-marine-warning","#ff8c00",
-                "#ffd54f"],
-              "fill-opacity":0.13
-            }
-          });
-
-          // Severe thunderstorm warnings get the GR2-style black halo under
-          // the thinner red boundary. The halo is drawn first so it surrounds it.
-          outlookMap.addLayer({
-            id:"tws-warning-severe-halo",
-            type:"line",
-            source:sourceId,
-            filter:["==",["get","_tws_warning_type"],"severe-warning"],
-            paint:{"line-color":"#000000","line-width":6,"line-opacity":1}
-          });
-          outlookMap.addLayer({
-            id:"tws-warning-severe-outline",
-            type:"line",
-            source:sourceId,
-            filter:["==",["get","_tws_warning_type"],"severe-warning"],
-            paint:{"line-color":"#ff2020","line-width":2.8,"line-opacity":1}
-          });
-          outlookMap.addLayer({
-            id:"tws-warning-watch-outline",
-            type:"line",
-            source:sourceId,
-            filter:["==",["get","_tws_warning_type"],"severe-watch"],
-            paint:{"line-color":"#ff2020","line-width":2.6,"line-dasharray":[1.2,1.8],"line-opacity":1}
-          });
-          outlookMap.addLayer({
-            id:"tws-warning-tornado-outline",
-            type:"line",
-            source:sourceId,
-            filter:["==",["get","_tws_warning_type"],"tornado-warning"],
-            paint:{"line-color":"#ff1493","line-width":2.8,"line-opacity":1}
-          });
-          outlookMap.addLayer({
-            id:"tws-warning-sws-outline",
-            type:"line",
-            source:sourceId,
-            filter:["==",["get","_tws_warning_type"],"special-weather-statement"],
-            paint:{"line-color":"#ffffff","line-width":2.2,"line-opacity":1}
-          });
-          outlookMap.addLayer({
-            id:"tws-warning-marine-outline",
-            type:"line",
-            source:sourceId,
-            filter:["==",["get","_tws_warning_type"],"special-marine-warning"],
-            paint:{"line-color":"#ff8c00","line-width":2.8,"line-opacity":1}
-          });
-          outlookMap.addLayer({
-            id:"tws-warning-other-outline",
-            type:"line",
-            source:sourceId,
-            filter:["==",["get","_tws_warning_type"],"other-warning"],
-            paint:{"line-color":"#ffd54f","line-width":1.8,"line-opacity":0.95}
-          });
-          bindWarningInteractions();
-        }
+        syncWarningMap(outlookMap, data, "outlook");
+        if (alertsMapLoaded) syncWarningMap(alertsMap, data, "alerts");
 
         const counts = data.features.reduce((acc, feature) => {
           const type = feature.properties?._tws_warning_type || "other-warning";
@@ -546,52 +579,117 @@
       });
     }
 
-    function updateSpcSummary(day, type, features) {
+    function extractSpcText(html) {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const pre = doc.querySelector("pre");
+      const raw = (pre ? pre.textContent : doc.body?.innerText || doc.body?.textContent || "");
+      return raw.replace(/\\r/g,"").replace(/[ \\t]+/g," ").replace(/\\n{3,}/g,"\\n\\n").trim();
+    }
+
+    function simplifySpcText(text) {
+      return text
+        .replace(/\\bSVR TSTMS\\b/gi,"severe thunderstorms")
+        .replace(/\\bTSTMS\\b/gi,"thunderstorms")
+        .replace(/\\bTORNADOES?\\b/gi,"tornadoes")
+        .replace(/\\bWRN?\\b/gi,"western")
+        .replace(/\\bERN?\\b/gi,"eastern")
+        .replace(/\\bNERN?\\b/gi,"northeastern")
+        .replace(/\\bSERN?\\b/gi,"southeastern")
+        .replace(/\\bSWRN?\\b/gi,"southwestern")
+        .replace(/\\bNWRN?\\b/gi,"northwestern")
+        .replace(/\\bISOLD\\b/gi,"isolated")
+        .replace(/\\bSCATTERED\\b/gi,"scattered")
+        .replace(/\\bMDT\\b/gi,"moderate")
+        .replace(/\\bSLGT\\b/gi,"slight")
+        .replace(/\\bENH\\b/gi,"enhanced")
+        .replace(/\\bMRGL\\b/gi,"marginal")
+        .replace(/\\bSVR\\b/gi,"severe")
+        .replace(/\\bDVLPG\\b/gi,"developing")
+        .replace(/\\bMOVG\\b/gi,"moving")
+        .replace(/\\bEWD\\b/gi,"eastward")
+        .replace(/\\bNWD\\b/gi,"northward")
+        .replace(/\\bSWD\\b/gi,"southward")
+        .replace(/\\bLLJ\\b/gi,"low-level jet")
+        .replace(/\\bCAPE\\b/gi,"storm fuel (CAPE)")
+        .replace(/\\bSHEAR\\b/gi,"wind shear")
+        .replace(/\\bQPF\\b/gi,"rainfall")
+        .replace(/\\bSTG\\b/gi,"strong")
+        .replace(/\\bWDSPRD\\b/gi,"widespread")
+        .replace(/\\bPOTN\\b/gi,"potential")
+        .replace(/\\bPROGS\\b/gi,"forecasts")
+        .replace(/\\bSFC\\b/gi,"surface")
+        .replace(/\\bFROPA\\b/gi,"cold-front passage")
+        .replace(/\\bCONDS\\b/gi,"conditions")
+        .replace(/\\bTHRU\\b/gi,"through")
+        .replace(/\\bESEWD\\b/gi,"east-southeastward")
+        .replace(/\\bWAA\\b/gi,"warm-air advection")
+        .replace(/\\s+/g," ").trim();
+    }
+
+    function summarizeSpcNarrative(raw, day) {
+      const lines = raw.split(/\\n/).map(line=>line.trim()).filter(Boolean);
+      const summaryIndex = lines.findIndex(line=>/^\\.{2,}SUMMARY\\.{2,}$/i.test(line) || /^SUMMARY$/i.test(line));
+      const validLine = lines.find(line=>/^VALID\\s+/i.test(line));
+      const summaryLines = [];
+      if (summaryIndex >= 0) {
+        for (let i=summaryIndex+1;i<lines.length && summaryLines.length<5;i++) {
+          if (/^\\.{2,}[^.]+\\.{2,}$/.test(lines[i])) break;
+          if (/^\\.{2,}/.test(lines[i])) break;
+          summaryLines.push(lines[i]);
+        }
+      }
+      const riskHeadlines = lines.filter(line=>/^\\.{2,}THERE IS|^\\.{2,}A (?:SLGT|MRGL|MDT|HIGH)/i.test(line)).slice(0,3);
+      const sections = [];
+      for (let i=0;i<lines.length;i++) {
+        if (/^\\.{2,}[^.]+\\.{2,}$/.test(lines[i]) && !/SUMMARY|DISCUSSION/i.test(lines[i])) {
+          const next = lines.slice(i+1,Math.min(i+4,lines.length)).filter(x=>!/^\\.{2,}/.test(x));
+          if (next.length) sections.push(lines[i].replace(/^\\.+|\\.+$/g,"").trim()+": "+next.join(" "));
+        }
+      }
+      const content = summaryLines.length ? summaryLines.join(" ") : (riskHeadlines.join(" ") || lines.slice(0,12).join(" "));
+      const simplified = simplifySpcText(content);
+      const detail = sections.slice(0,2).map(simplifySpcText);
+      return {validLine, riskHeadlines:riskHeadlines.map(simplifySpcText), summary:simplified, detail};
+    }
+
+    async function updateSpcSummary(day, type, seq) {
       const title = document.getElementById("spc-summary-title");
       const output = document.getElementById("spc-summary-text");
       const note = document.getElementById("spc-summary-note");
-      title.textContent = `Day ${day} · ${type === "categorical" ? "Thunderstorm risk" : type.charAt(0).toUpperCase() + type.slice(1) + " outlook"}`;
-      if (!features.length) {
-        output.textContent = "The SPC map currently has no outlook areas for this selection. That means no mapped risk area is shown in this product; it does not guarantee that storms cannot occur.";
-        note.textContent = "Based on the SPC data currently displayed.";
-        return;
-      }
-      const labels = features.map(f => String(f.properties?.LABEL ?? f.properties?.label ?? "").trim()).filter(Boolean);
-      const normalized = labels.map(x => x.toLowerCase());
-      const riskOrder = ["high", "moderate", "enhanced", "slight", "marginal", "general thunderstorm", "thunderstorm"];
-      const found = riskOrder.find(x => normalized.some(v => v.includes(x)));
-      const percentValues = labels.flatMap(label => (label.match(/\d+(?:\.\d+)?\s*%/g) || []).map(v => Number(v.replace("%","").trim()))).filter(Number.isFinite);
-      const maxPercent = percentValues.length ? Math.max(...percentValues) : null;
-      const riskNames = {
-        high:"High risk", moderate:"Moderate risk", enhanced:"Enhanced risk",
-        slight:"Slight risk", marginal:"Marginal risk",
-        "general thunderstorm":"general thunderstorm area", thunderstorm:"thunderstorm area"
-      };
-      let description = "";
-      if (type === "categorical") {
-        if (found) {
-          const human = riskNames[found];
-          const meaning = found === "high" ? "A widespread severe-weather event is possible, and especially dangerous storms may occur." :
-            found === "moderate" ? "Numerous severe storms may occur, including some that could be intense." :
-            found === "enhanced" ? "Severe storms are possible, and a few could become significant." :
-            found === "slight" ? "Scattered severe storms are possible." :
-            found === "marginal" ? "A few isolated severe storms are possible." :
-            "Thunderstorms are expected or possible, but the mapped area is not a severe-risk category.";
-          description = `The highest category found in the displayed SPC polygons is ${human}. In simple terms, ${meaning}`;
-        } else {
-          description = "The SPC has mapped thunderstorm outlook areas, but this product's attributes did not provide a recognizable risk label. Check the map for the highlighted areas.";
+      title.textContent = `Day ${day} · SPC discussion in plain language`;
+      output.textContent = "Downloading the official SPC outlook discussion...";
+      note.textContent = "Reading the National Weather Service Storm Prediction Center's published text discussion.";
+      const url = `https://www.spc.noaa.gov/products/outlook/day${day}otlk.html`;
+      try {
+        const response = await fetch(url,{cache:"no-store"});
+        if (!response.ok) throw new Error("SPC text request returned HTTP "+response.status);
+        const raw = extractSpcText(await response.text());
+        if (!raw || raw.length < 100) throw new Error("The SPC page did not contain readable outlook text.");
+        const parsed = summarizeSpcNarrative(raw,day);
+        if (seq !== requestNumber) return;
+        const parts = [];
+        if (parsed.riskHeadlines.length) parts.push(parsed.riskHeadlines.join(" "));
+        if (parsed.summary) parts.push(parsed.summary);
+        if (parsed.detail.length) parts.push("More detail: "+parsed.detail.join(" "));
+        output.textContent = parts.join(" ") || "The SPC text was downloaded, but a clear summary section could not be identified. Use the official discussion link below to read it.";
+        note.textContent = (parsed.validLine ? parsed.validLine+" · " : "")+"Source: official SPC Day "+day+" Convective Outlook text. This is a simplified reading of the SPC narrative, not a separate forecast.";
+        let link = document.getElementById("spc-source-link");
+        if (!link) {
+          link=document.createElement("a"); link.id="spc-source-link"; link.target="_blank"; link.rel="noopener"; link.style.cssText="display:inline-block;margin-top:5px;font-size:12px;color:#174f86";
+          document.querySelector(".spc-summary").append(link);
         }
-      } else if (maxPercent !== null) {
-        description = `The highest probability label found is ${maxPercent}%. This percentage describes the SPC's probability for ${type} within 25 miles of a point, not the chance that every location in the shaded area will experience it.`;
-        if (type === "tornado") description += " The tornado outlook concerns the possibility of a tornado occurring.";
-        if (type === "wind") description += " The wind outlook concerns damaging thunderstorm wind.";
-        if (type === "hail") description += " The hail outlook concerns severe-size hail.";
-      } else {
-        description = `The SPC has drawn ${features.length} ${type} outlook area(s). The map shows where this hazard is forecast, but the returned data did not include a readable probability label.`;
+        link.href=url; link.textContent="Read the full SPC Day "+day+" discussion";
+      } catch(error) {
+        if (seq !== requestNumber) return;
+        output.textContent = "The official SPC discussion could not be loaded directly in this browser. The map is still available; use the official SPC discussion link to read the text.";
+        note.textContent = error.message+" · SPC text is separate from the outlook map data.";
+        let link=document.getElementById("spc-source-link");
+        if (!link) {
+          link=document.createElement("a"); link.id="spc-source-link"; link.target="_blank"; link.rel="noopener"; link.style.cssText="display:inline-block;margin-top:5px;font-size:12px;color:#174f86";
+          document.querySelector(".spc-summary").append(link);
+        }
+        link.href=url; link.textContent="Open official SPC Day "+day+" discussion";
       }
-      const dayText = day === 1 ? "within the Day 1 forecast period" : day === 2 ? "during the Day 2 forecast period" : "during the Day 3 forecast period";
-      output.textContent = `${description} This outlook applies ${dayText}. The shaded areas show the forecast risk region, not a guaranteed storm track or a prediction that every place inside it will see severe weather.`;
-      note.textContent = "Automatically translated from SPC map attributes. A cold front or specific city-to-city impact is only mentioned when supported by additional forecast data.";
     }
 
     async function addSpcLayer(day, type, seq) {
@@ -650,7 +748,7 @@
         id:"spc-outline", type:"line", source:sourceId,
         paint:{ "line-color":outlineExpression, "line-width":1.1, "line-opacity":1 }
       });
-      updateSpcSummary(day, type, geojson.features || []);
+      updateSpcSummary(day, type, seq);
       const count = geojson.features?.length || 0;
       document.getElementById("outlook-status").textContent =
         `SPC Day ${day} ${type === "probabilistic" ? "probabilistic" : type} outlook · ${count} polygons · official NOAA/SPC colors`;
