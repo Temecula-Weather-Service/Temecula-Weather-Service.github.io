@@ -216,41 +216,64 @@
 
     async function addSpcLayer(day, type, seq) {
       const ids = layerIds[day];
-      const layerList = type === "probabilistic" ? (day === 3 ? [ids.probabilistic] : [ids.tornado, ids.hail, ids.wind]) : [ids[type]];
-      const collections = await Promise.all(layerList.map(layerId =>
-        getJson(`${SPC}/${layerId}/query?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson`)
-      ));
+      const layerList = type === "probabilistic"
+        ? (day === 3 ? [ids.probabilistic] : [ids.tornado, ids.hail, ids.wind])
+        : [ids[type]];
+
+      // Pull both the features and NOAA's own ArcGIS renderer metadata. This keeps
+      // every outlook's colors synchronized with the official SPC symbology.
+      const [collections, layerMetadata] = await Promise.all([
+        Promise.all(layerList.map(layerId =>
+          getJson(`${SPC}/${layerId}/query?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson`)
+        )),
+        Promise.all(layerList.map(layerId =>
+          getJson(`${SPC}/${layerId}?f=pjson`)
+        ))
+      ]);
       const geojson = { type:"FeatureCollection", features:collections.flatMap(item => item.features || []) };
       if (seq !== requestNumber) return;
+
       const sourceId = "spc-outlook";
       if (outlookMap.getLayer("spc-fill")) outlookMap.removeLayer("spc-fill");
       if (outlookMap.getLayer("spc-outline")) outlookMap.removeLayer("spc-outline");
       if (outlookMap.getSource(sourceId)) outlookMap.removeSource(sourceId);
       outlookMap.addSource(sourceId, { type:"geojson", data:geojson });
-      const propertyNames = Object.keys(geojson.features?.[0]?.properties || {});
-      const dnField = propertyNames.find(name => name.toLowerCase() === "dn");
-      const probField = propertyNames.find(name => ["prob","label","category","threshold"].includes(name.toLowerCase()));
-      const color = type === "probabilistic"
-        ? ["match", ["to-string", ["get", probField || dnField || "dn"]],
-            "2", "#b7e1f5", "2%", "#b7e1f5", "5", "#00a6d6", "5%", "#00a6d6",
-            "10", "#00a650", "10%", "#00a650", "15", "#ffff00", "15%", "#ffff00",
-            "30", "#f0a000", "30%", "#f0a000", "45", "#e00000", "45%", "#e00000",
-            "60", "#ff00ff", "60%", "#ff00ff", "#00a650"]
-        : ["match", ["to-number", ["get", dnField || "dn"]],
-            2, "#c1e9c1", 3, "#66a366", 4, "#ffff00", 5, "#e69800", 6, "#ff0000", 7, "#ff00ff", "#c1e9c1"];
+
+      const renderer = layerMetadata.map(item => item.drawingInfo?.renderer).find(item => item?.uniqueValueInfos?.length);
+      const valueField = renderer?.field1 || "dn";
+      const values = new Map();
+      for (const metadata of layerMetadata) {
+        const infos = metadata.drawingInfo?.renderer?.uniqueValueInfos || [];
+        for (const info of infos) {
+          const symbol = info.symbol || {};
+          const fill = symbol.color;
+          const outline = symbol.outline?.color || fill;
+          if (fill?.length >= 3) {
+            const rgba = color => `rgba(${color[0]},${color[1]},${color[2]},${(color[3] ?? 255) / 255})`;
+            values.set(String(info.value), { fill:rgba(fill), outline:rgba(outline), width:symbol.outline?.width ?? 1 });
+          }
+        }
+      }
+
+      const colorExpression = ["match", ["to-string", ["get", valueField]],
+        ...Array.from(values.entries()).flatMap(([value, colors]) => [value, colors.fill]),
+        "rgba(0,0,0,0)"];
+      const outlineExpression = ["match", ["to-string", ["get", valueField]],
+        ...Array.from(values.entries()).flatMap(([value, colors]) => [value, colors.outline]),
+        "rgba(0,0,0,0)"];
+
       outlookMap.addLayer({
         id:"spc-fill", type:"fill", source:sourceId,
-        paint:{ "fill-color":color, "fill-opacity":0.42 }
+        paint:{ "fill-color":colorExpression, "fill-opacity":1 }
       });
       outlookMap.addLayer({
         id:"spc-outline", type:"line", source:sourceId,
-        paint:{ "line-color":color, "line-width":1.3, "line-opacity":0.95 }
+        paint:{ "line-color":outlineExpression, "line-width":1.1, "line-opacity":1 }
       });
       const count = geojson.features?.length || 0;
       document.getElementById("outlook-status").textContent =
-        `SPC Day ${day} ${type === "probabilistic" ? "probabilistic" : type} outlook · ${count} polygons · SPC/NWS data`;
+        `SPC Day ${day} ${type === "probabilistic" ? "probabilistic" : type} outlook · ${count} polygons · official NOAA/SPC colors`;
     }
-
     function loadOutlook() {
       if (!outlookMap || !outlookLoaded) return;
       const seq = ++requestNumber;
