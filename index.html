@@ -63,10 +63,7 @@
     .outlook-controls .spacer { flex:1; }
     #outlook-map { width:100%; height:min(68vh,650px); min-height:390px; background:#20252b; }
     #outlook-status { padding:7px 10px; margin:0; color:#555; font-size:12px; }
-    .spc-summary { margin:0 10px 10px; padding:12px 14px; border:1px solid #c8c8c8; border-radius:5px; background:#f7f8fa; color:#17202a; }
-    .spc-summary h2 { margin:0 0 6px; font-size:15px; }
-    .spc-summary p { margin:5px 0; font-size:13px; line-height:1.45; }
-    .spc-summary .summary-note { color:#555; font-size:11px; }
+
     .maplibregl-ctrl-attrib { font-size:10px; }
     @media (max-width:600px) {
       .coming-soon { min-height:151px; }
@@ -108,13 +105,7 @@
         <button type="button" data-day="2">Day 2</button>
         <button type="button" data-day="3">Day 3</button>
       </div>
-      <div id="outlook-map" aria-label="SPC convective outlook map"></div>
-      <section class="spc-summary" aria-live="polite" aria-atomic="true">
-        <h2 id="spc-summary-title">Plain-language outlook summary</h2>
-        <p id="spc-summary-text">Choose a day and outlook type to see a simple explanation of the SPC forecast.</p>
-        <p class="summary-note" id="spc-summary-note">Summary is generated from the SPC outlook polygons currently displayed. It does not identify fronts or predict specific storm locations.</p>
-      </section>
-      <p id="warning-status" role="status" style="padding:6px 10px;margin:0;color:#555;font-size:12px">Loading active weather warnings...</p>
+      <div id="outlook-map" aria-label="SPC convective outlook map"></div><p id="warning-status" role="status" style="padding:6px 10px;margin:0;color:#555;font-size:12px">Loading active weather warnings...</p>
       <div class="outlook-controls" aria-label="Outlook type">
         <button type="button" data-type="categorical" class="active">Categorical</button>
         <button type="button" data-type="tornado">Tornado</button>
@@ -609,119 +600,6 @@
       });
     }
 
-    function extractSpcText(html) {
-      const doc = new DOMParser().parseFromString(html, "text/html");
-      const pre = doc.querySelector("pre");
-      const raw = (pre ? pre.textContent : doc.body?.innerText || doc.body?.textContent || "");
-      return raw.replace(/\\r/g,"").replace(/[ \\t]+/g," ").replace(/\\n{3,}/g,"\\n\\n").trim();
-    }
-
-    function simplifySpcText(text) {
-      return text
-        .replace(/\\bSVR TSTMS\\b/gi,"severe thunderstorms")
-        .replace(/\\bTSTMS\\b/gi,"thunderstorms")
-        .replace(/\\bTORNADOES?\\b/gi,"tornadoes")
-        .replace(/\\bWRN?\\b/gi,"western")
-        .replace(/\\bERN?\\b/gi,"eastern")
-        .replace(/\\bNERN?\\b/gi,"northeastern")
-        .replace(/\\bSERN?\\b/gi,"southeastern")
-        .replace(/\\bSWRN?\\b/gi,"southwestern")
-        .replace(/\\bNWRN?\\b/gi,"northwestern")
-        .replace(/\\bISOLD\\b/gi,"isolated")
-        .replace(/\\bSCATTERED\\b/gi,"scattered")
-        .replace(/\\bMDT\\b/gi,"moderate")
-        .replace(/\\bSLGT\\b/gi,"slight")
-        .replace(/\\bENH\\b/gi,"enhanced")
-        .replace(/\\bMRGL\\b/gi,"marginal")
-        .replace(/\\bSVR\\b/gi,"severe")
-        .replace(/\\bDVLPG\\b/gi,"developing")
-        .replace(/\\bMOVG\\b/gi,"moving")
-        .replace(/\\bEWD\\b/gi,"eastward")
-        .replace(/\\bNWD\\b/gi,"northward")
-        .replace(/\\bSWD\\b/gi,"southward")
-        .replace(/\\bLLJ\\b/gi,"low-level jet")
-        .replace(/\\bCAPE\\b/gi,"storm fuel (CAPE)")
-        .replace(/\\bSHEAR\\b/gi,"wind shear")
-        .replace(/\\bQPF\\b/gi,"rainfall")
-        .replace(/\\bSTG\\b/gi,"strong")
-        .replace(/\\bWDSPRD\\b/gi,"widespread")
-        .replace(/\\bPOTN\\b/gi,"potential")
-        .replace(/\\bPROGS\\b/gi,"forecasts")
-        .replace(/\\bSFC\\b/gi,"surface")
-        .replace(/\\bFROPA\\b/gi,"cold-front passage")
-        .replace(/\\bCONDS\\b/gi,"conditions")
-        .replace(/\\bTHRU\\b/gi,"through")
-        .replace(/\\bESEWD\\b/gi,"east-southeastward")
-        .replace(/\\bWAA\\b/gi,"warm-air advection")
-        .replace(/\\s+/g," ").trim();
-    }
-
-    function summarizeSpcNarrative(raw, day) {
-      const lines = raw.split(/\\n/).map(line=>line.trim()).filter(Boolean);
-      const summaryIndex = lines.findIndex(line=>/^\\.{2,}SUMMARY\\.{2,}$/i.test(line) || /^SUMMARY$/i.test(line));
-      const validLine = lines.find(line=>/^VALID\\s+/i.test(line));
-      const summaryLines = [];
-      if (summaryIndex >= 0) {
-        for (let i=summaryIndex+1;i<lines.length && summaryLines.length<5;i++) {
-          if (/^\\.{2,}[^.]+\\.{2,}$/.test(lines[i])) break;
-          if (/^\\.{2,}/.test(lines[i])) break;
-          summaryLines.push(lines[i]);
-        }
-      }
-      const riskHeadlines = lines.filter(line=>/^\\.{2,}THERE IS|^\\.{2,}A (?:SLGT|MRGL|MDT|HIGH)/i.test(line)).slice(0,3);
-      const sections = [];
-      for (let i=0;i<lines.length;i++) {
-        if (/^\\.{2,}[^.]+\\.{2,}$/.test(lines[i]) && !/SUMMARY|DISCUSSION/i.test(lines[i])) {
-          const next = lines.slice(i+1,Math.min(i+4,lines.length)).filter(x=>!/^\\.{2,}/.test(x));
-          if (next.length) sections.push(lines[i].replace(/^\\.+|\\.+$/g,"").trim()+": "+next.join(" "));
-        }
-      }
-      const content = summaryLines.length ? summaryLines.join(" ") : (riskHeadlines.join(" ") || lines.slice(0,12).join(" "));
-      const simplified = simplifySpcText(content);
-      const detail = sections.slice(0,2).map(simplifySpcText);
-      return {validLine, riskHeadlines:riskHeadlines.map(simplifySpcText), summary:simplified, detail};
-    }
-
-    async function updateSpcSummary(day, type, seq) {
-      const title = document.getElementById("spc-summary-title");
-      const output = document.getElementById("spc-summary-text");
-      const note = document.getElementById("spc-summary-note");
-      title.textContent = `Day ${day} · SPC discussion in plain language`;
-      output.textContent = "Downloading the official SPC outlook discussion...";
-      note.textContent = "Reading the National Weather Service Storm Prediction Center's published text discussion.";
-      const url = `https://www.spc.noaa.gov/products/outlook/day${day}otlk.html`;
-      try {
-        const response = await fetch(url,{cache:"no-store"});
-        if (!response.ok) throw new Error("SPC text request returned HTTP "+response.status);
-        const raw = extractSpcText(await response.text());
-        if (!raw || raw.length < 100) throw new Error("The SPC page did not contain readable outlook text.");
-        const parsed = summarizeSpcNarrative(raw,day);
-        if (seq !== requestNumber) return;
-        const parts = [];
-        if (parsed.riskHeadlines.length) parts.push(parsed.riskHeadlines.join(" "));
-        if (parsed.summary) parts.push(parsed.summary);
-        if (parsed.detail.length) parts.push("More detail: "+parsed.detail.join(" "));
-        output.textContent = parts.join(" ") || "The SPC text was downloaded, but a clear summary section could not be identified. Use the official discussion link below to read it.";
-        note.textContent = (parsed.validLine ? parsed.validLine+" · " : "")+"Source: official SPC Day "+day+" Convective Outlook text. This is a simplified reading of the SPC narrative, not a separate forecast.";
-        let link = document.getElementById("spc-source-link");
-        if (!link) {
-          link=document.createElement("a"); link.id="spc-source-link"; link.target="_blank"; link.rel="noopener"; link.style.cssText="display:inline-block;margin-top:5px;font-size:12px;color:#174f86";
-          document.querySelector(".spc-summary").append(link);
-        }
-        link.href=url; link.textContent="Read the full SPC Day "+day+" discussion";
-      } catch(error) {
-        if (seq !== requestNumber) return;
-        output.textContent = "The official SPC discussion could not be loaded directly in this browser. The map is still available; use the official SPC discussion link to read the text.";
-        note.textContent = error.message+" · SPC text is separate from the outlook map data.";
-        let link=document.getElementById("spc-source-link");
-        if (!link) {
-          link=document.createElement("a"); link.id="spc-source-link"; link.target="_blank"; link.rel="noopener"; link.style.cssText="display:inline-block;margin-top:5px;font-size:12px;color:#174f86";
-          document.querySelector(".spc-summary").append(link);
-        }
-        link.href=url; link.textContent="Open official SPC Day "+day+" discussion";
-      }
-    }
-
     async function addSpcLayer(day, type, seq) {
       const ids = layerIds[day];
       const layerList = type === "probabilistic"
@@ -778,7 +656,7 @@
         id:"spc-outline", type:"line", source:sourceId,
         paint:{ "line-color":outlineExpression, "line-width":1.1, "line-opacity":1 }
       });
-      updateSpcSummary(day, type, seq);
+
       const count = geojson.features?.length || 0;
       document.getElementById("outlook-status").textContent =
         `SPC Day ${day} ${type === "probabilistic" ? "probabilistic" : type} outlook · ${count} polygons · official NOAA/SPC colors`;
