@@ -75,6 +75,7 @@
         <button type="button" data-day="3">Day 3</button>
       </div>
       <div id="outlook-map" aria-label="SPC convective outlook map"></div>
+      <p id="warning-status" role="status" style="padding:6px 10px;margin:0;color:#555;font-size:12px">Loading active weather warnings...</p>
       <div class="outlook-controls" aria-label="Outlook type">
         <button type="button" data-type="categorical" class="active">Categorical</button>
         <button type="button" data-type="tornado">Tornado</button>
@@ -178,6 +179,123 @@
     let selectedType = "categorical";
     let requestNumber = 0;
 
+    const WARNINGS_URL = "https://warnings.temeculaweatherservice.com/geojson/v1/warnings.geojson";
+    let warningRefreshTimer = null;
+
+    function classifyWarning(properties = {}) {
+      const text = Object.entries(properties)
+        .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(" ") : String(value ?? "")}`)
+        .join(" ")
+        .toLowerCase();
+
+      if (text.includes("severe thunderstorm watch")) return "severe-watch";
+      if (text.includes("severe thunderstorm warning")) return "severe-warning";
+      if (text.includes("tornado warning") || text.includes("tornado emergency")) return "tornado-warning";
+      if (text.includes("special weather statement")) return "special-weather-statement";
+      if (text.includes("special marine warning")) return "special-marine-warning";
+      return "other-warning";
+    }
+
+    async function loadWarnings() {
+      const status = document.getElementById("warning-status");
+      try {
+        const data = await getJson(WARNINGS_URL);
+        if (!data || data.type !== "FeatureCollection" || !Array.isArray(data.features)) {
+          throw new Error("Warnings endpoint did not return a GeoJSON FeatureCollection.");
+        }
+
+        for (const feature of data.features) {
+          feature.properties = feature.properties || {};
+          feature.properties._tws_warning_type = classifyWarning(feature.properties);
+        }
+
+        const sourceId = "tws-active-warnings";
+        if (outlookMap.getSource(sourceId)) {
+          outlookMap.getSource(sourceId).setData(data);
+        } else {
+          outlookMap.addSource(sourceId, { type:"geojson", data });
+
+          outlookMap.addLayer({
+            id:"tws-warning-fill",
+            type:"fill",
+            source:sourceId,
+            paint:{
+              "fill-color":["match",["get","_tws_warning_type"],
+                "severe-watch","#ff2020",
+                "severe-warning","#ff2020",
+                "tornado-warning","#ff1493",
+                "special-weather-statement","#8ed8ff",
+                "special-marine-warning","#ff8c00",
+                "#ffd54f"],
+              "fill-opacity":0.13
+            }
+          });
+
+          // Severe thunderstorm warnings get the GR2-style black halo under
+          // the thinner red boundary. The halo is drawn first so it surrounds it.
+          outlookMap.addLayer({
+            id:"tws-warning-severe-halo",
+            type:"line",
+            source:sourceId,
+            filter:["==",["get","_tws_warning_type"],"severe-warning"],
+            paint:{"line-color":"#000000","line-width":6,"line-opacity":1}
+          });
+          outlookMap.addLayer({
+            id:"tws-warning-severe-outline",
+            type:"line",
+            source:sourceId,
+            filter:["==",["get","_tws_warning_type"],"severe-warning"],
+            paint:{"line-color":"#ff2020","line-width":2.8,"line-opacity":1}
+          });
+          outlookMap.addLayer({
+            id:"tws-warning-watch-outline",
+            type:"line",
+            source:sourceId,
+            filter:["==",["get","_tws_warning_type"],"severe-watch"],
+            paint:{"line-color":"#ff2020","line-width":2.6,"line-dasharray":[1.2,1.8],"line-opacity":1}
+          });
+          outlookMap.addLayer({
+            id:"tws-warning-tornado-outline",
+            type:"line",
+            source:sourceId,
+            filter:["==",["get","_tws_warning_type"],"tornado-warning"],
+            paint:{"line-color":"#ff1493","line-width":2.8,"line-opacity":1}
+          });
+          outlookMap.addLayer({
+            id:"tws-warning-sws-outline",
+            type:"line",
+            source:sourceId,
+            filter:["==",["get","_tws_warning_type"],"special-weather-statement"],
+            paint:{"line-color":"#ffffff","line-width":2.2,"line-opacity":1}
+          });
+          outlookMap.addLayer({
+            id:"tws-warning-marine-outline",
+            type:"line",
+            source:sourceId,
+            filter:["==",["get","_tws_warning_type"],"special-marine-warning"],
+            paint:{"line-color":"#ff8c00","line-width":2.8,"line-opacity":1}
+          });
+          outlookMap.addLayer({
+            id:"tws-warning-other-outline",
+            type:"line",
+            source:sourceId,
+            filter:["==",["get","_tws_warning_type"],"other-warning"],
+            paint:{"line-color":"#ffd54f","line-width":1.8,"line-opacity":0.95}
+          });
+        }
+
+        const counts = data.features.reduce((acc, feature) => {
+          const type = feature.properties?._tws_warning_type || "other-warning";
+          acc[type] = (acc[type] || 0) + 1;
+          return acc;
+        }, {});
+        status.textContent = `Active warnings: ${data.features.length} · Severe thunderstorm warnings: ${counts["severe-warning"] || 0} · Tornado warnings: ${counts["tornado-warning"] || 0} · Updated ${new Date().toLocaleTimeString()}`;
+      } catch (error) {
+        console.error("Warning overlay error:", error);
+        status.textContent = `Warnings unavailable: ${error.message}`;
+      }
+    }
+
     function initOutlookMap() {
       outlookMap = new maplibregl.Map({
         container: "outlook-map",
@@ -192,6 +310,8 @@
       outlookMap.on("load", () => {
         outlookLoaded = true;
         loadOutlook();
+        loadWarnings();
+        warningRefreshTimer = setInterval(loadWarnings, 5 * 60 * 1000);
       });
       outlookMap.on("error", event => {
         console.warn("Outlook map error:", event.error || event);
