@@ -334,6 +334,22 @@
         "SIGNIFICANT", "#a000a0", "#00a650"];
     }
 
+    function raiseWarningLayers() {
+      if (!outlookMap) return;
+      [
+        "tws-warning-fill",
+        "tws-warning-severe-halo",
+        "tws-warning-severe-outline",
+        "tws-warning-watch-outline",
+        "tws-warning-tornado-outline",
+        "tws-warning-sws-outline",
+        "tws-warning-marine-outline",
+        "tws-warning-other-outline"
+      ].forEach(id => {
+        if (outlookMap.getLayer(id)) outlookMap.moveLayer(id);
+      });
+    }
+
     async function addSpcLayer(day, type, seq) {
       const ids = layerIds[day];
       const layerList = type === "probabilistic"
@@ -393,6 +409,7 @@
       const count = geojson.features?.length || 0;
       document.getElementById("outlook-status").textContent =
         `SPC Day ${day} ${type === "probabilistic" ? "probabilistic" : type} outlook · ${count} polygons · official NOAA/SPC colors`;
+      raiseWarningLayers();
     }
     function loadOutlook() {
       if (!outlookMap || !outlookLoaded) return;
