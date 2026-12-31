@@ -19,6 +19,22 @@
     .tab + .tab { border-left:0; }
     .tab[aria-selected="true"] { background:#fff; font-weight:700; position:relative; }
     .tab-panel[hidden] { display:none; }
+    .warning-card { width:100%; text-align:left; border:1px solid #bbb; border-left:5px solid #d33; border-radius:4px; background:#fff; color:#111; padding:12px; margin:0 0 9px; cursor:pointer; }
+    .warning-card h3 { margin:0 0 5px; font-size:15px; }
+    .warning-card p { margin:3px 0; font-size:13px; }
+    .warning-popup { width:270px; max-width:calc(100vw - 55px); color:#111; font-family:Arial,Helvetica,sans-serif; }
+    .warning-popup-head { display:flex; align-items:flex-start; gap:8px; justify-content:space-between; }
+    .warning-popup h3 { margin:0 0 8px; font-size:15px; line-height:1.25; }
+    .warning-popup p { margin:5px 0; font-size:12px; line-height:1.35; }
+    .warning-popup button, .warning-detail button { border:1px solid #aaa; background:#fff; color:#111; cursor:pointer; }
+    .warning-popup-close { flex:0 0 25px; width:25px; height:25px; border-radius:50%; font-size:17px; line-height:20px; }
+    .warning-more { display:flex; justify-content:center; align-items:center; width:34px; height:34px; margin:10px auto 0; border-radius:50%; font-size:19px; }
+    .warning-detail-backdrop { position:fixed; inset:0; z-index:2000; display:flex; align-items:center; justify-content:center; padding:18px; background:rgba(0,0,0,.48); }
+    .warning-detail { position:relative; width:min(620px,100%); max-height:82vh; overflow:auto; padding:20px; border:1px solid #888; border-radius:7px; background:#fff; color:#111; box-shadow:0 8px 30px rgba(0,0,0,.28); }
+    .warning-detail h2 { margin:0 36px 14px 0; font-size:19px; }
+    .warning-detail .detail-close { position:absolute; top:12px; right:12px; width:29px; height:29px; border-radius:50%; font-size:19px; }
+    .warning-detail p { white-space:pre-wrap; line-height:1.45; font-size:13px; }
+    #alerts-list { padding:10px; max-width:900px; }
     .forecast-wrap { padding:9px 10px 18px; overflow-x:auto; }
     #forecast { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:12px; min-width:0; }
     .period { min-width:0; font-size:12px; line-height:1.12; }
@@ -59,6 +75,7 @@
     <nav class="tabs" aria-label="Weather pages">
       <button class="tab" id="forecast-tab" role="tab" aria-selected="true" aria-controls="forecast-panel">Forecast</button>
       <button class="tab" id="outlook-tab" role="tab" aria-selected="false" aria-controls="outlook-panel">Outlook</button>
+      <button class="tab" id="alerts-tab" role="tab" aria-selected="false" aria-controls="alerts-panel">Alerts</button>
     </nav>
 
     <section class="tab-panel" id="forecast-panel" role="tabpanel" aria-labelledby="forecast-tab">
@@ -86,6 +103,11 @@
         <button type="button" id="clear-outlook">Clear</button>
       </div>
       <p id="outlook-status" role="status">Select an outlook to load SPC data.</p>
+    </section>
+
+    <section class="tab-panel" id="alerts-panel" role="tabpanel" aria-labelledby="alerts-tab" hidden>
+      <p id="alerts-status" style="margin:10px;color:#555;font-size:12px">Loading active warnings...</p>
+      <div id="alerts-list" aria-live="polite"></div>
     </section>
   </main>
 
@@ -150,20 +172,27 @@
     const outlookTab = document.getElementById("outlook-tab");
     const forecastPanel = document.getElementById("forecast-panel");
     const outlookPanel = document.getElementById("outlook-panel");
+    const alertsTab = document.getElementById("alerts-tab");
+    const alertsPanel = document.getElementById("alerts-panel");
     function selectTab(which) {
+      const showForecast = which === "forecast";
       const showOutlook = which === "outlook";
-      forecastPanel.hidden = showOutlook;
+      forecastPanel.hidden = !showForecast;
       outlookPanel.hidden = !showOutlook;
-      forecastTab.setAttribute("aria-selected", String(!showOutlook));
+      alertsPanel.hidden = which !== "alerts";
+      forecastTab.setAttribute("aria-selected", String(showForecast));
       outlookTab.setAttribute("aria-selected", String(showOutlook));
+      alertsTab.setAttribute("aria-selected", String(which === "alerts"));
       if (showOutlook) {
         if (!outlookMap) initOutlookMap();
         else setTimeout(() => outlookMap.resize(), 80);
         if (!outlookLoaded) loadOutlook();
       }
+      if (which === "alerts") renderAlertsList();
     }
     forecastTab.addEventListener("click", () => selectTab("forecast"));
     outlookTab.addEventListener("click", () => selectTab("outlook"));
+    alertsTab.addEventListener("click", () => selectTab("alerts"));
 
     // NOAA's SPC outlook FeatureServer supplies the official SPC polygons and attributes.
     const SPC = "https://mapservices.weather.noaa.gov/vector/rest/services/outlooks/SPC_wx_outlks/FeatureServer";
@@ -181,6 +210,102 @@
 
     const WARNINGS_URL = "https://warnings.temeculaweatherservice.com/geojson/v1/warnings.geojson";
     let warningRefreshTimer = null;
+    let activeWarnings = [];
+    let currentWarningPopup = null;
+
+    function warningTypeName(properties = {}) {
+      return String(properties.event || "Weather Warning").trim();
+    }
+    function parseWarningTime(value) {
+      if (!value) return null;
+      const time = Date.parse(value);
+      return Number.isFinite(time) ? time : null;
+    }
+    function formatWarningTime(value) {
+      const time = parseWarningTime(value);
+      return time === null ? "Not specified" : new Date(time).toLocaleString();
+    }
+    function remainingWarningTime(value) {
+      const time = parseWarningTime(value);
+      if (time === null) return "Not specified";
+      const ms = time - Date.now();
+      if (ms <= 0) return "Expired";
+      const minutes = Math.ceil(ms / 60000);
+      if (minutes < 60) return minutes + (minutes === 1 ? " minute" : " minutes");
+      const hours = Math.floor(minutes / 60);
+      const remainder = minutes % 60;
+      if (hours < 24) return hours + " hr" + (remainder ? " " + remainder + " min" : "");
+      const days = Math.floor(hours / 24);
+      return days + " day" + (days === 1 ? "" : "s") + (hours % 24 ? " " + (hours % 24) + " hr" : "");
+    }
+    function warningHazards(properties = {}) {
+      const hazards = Array.isArray(properties.hazards) ? properties.hazards : [];
+      const text = hazards.join(" ").toLowerCase();
+      const result = [];
+      for (const kind of ["Hail", "Wind", "Tornado"]) {
+        const matching = hazards.filter(item => String(item).toLowerCase().includes(kind.toLowerCase()));
+        if (matching.length) result.push(kind + ": " + matching.join(", "));
+      }
+      if (!result.length && text) result.push("Hazards: " + hazards.join(", "));
+      return result;
+    }
+    function openWarningDetails(feature) {
+      const p = feature.properties || {};
+      const backdrop = document.createElement("div");
+      backdrop.className = "warning-detail-backdrop";
+      const panel = document.createElement("section");
+      panel.className = "warning-detail";
+      const close = document.createElement("button");
+      close.className = "detail-close";
+      close.type = "button";
+      close.textContent = "×";
+      close.setAttribute("aria-label", "Close warning details");
+      close.addEventListener("click", () => backdrop.remove());
+      const heading = document.createElement("h2");
+      heading.textContent = warningTypeName(p);
+      panel.append(close, heading);
+      for (const [label, value] of [
+        ["Effective", formatWarningTime(p.effective)],
+        ["Expires", formatWarningTime(p.expires)],
+        ["Headline", p.headline],
+        ["Hazards", Array.isArray(p.hazards) ? p.hazards.join(", ") : p.hazards],
+        ["Areas", p.areas],
+        ["Description", p.description],
+        ["Instructions", p.instruction]
+      ]) {
+        if (value === undefined || value === null || value === "") continue;
+        const paragraph = document.createElement("p");
+        paragraph.textContent = label + ": " + value;
+        panel.append(paragraph);
+      }
+      backdrop.addEventListener("click", event => { if (event.target === backdrop) backdrop.remove(); });
+      panel.addEventListener("click", event => event.stopPropagation());
+      backdrop.append(panel);
+      document.body.append(backdrop);
+    }
+    function renderAlertsList() {
+      const list = document.getElementById("alerts-list");
+      const status = document.getElementById("alerts-status");
+      list.replaceChildren();
+      status.textContent = activeWarnings.length
+        ? activeWarnings.length + " active warning" + (activeWarnings.length === 1 ? "" : "s")
+        : "No active warnings.";
+      for (const feature of activeWarnings) {
+        const p = feature.properties || {};
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "warning-card";
+        const heading = document.createElement("h3");
+        heading.textContent = warningTypeName(p);
+        const expiry = document.createElement("p");
+        expiry.textContent = "Expires: " + remainingWarningTime(p.expires);
+        const effective = document.createElement("p");
+        effective.textContent = "Effective: " + formatWarningTime(p.effective);
+        card.append(heading, expiry, effective);
+        card.addEventListener("click", () => openWarningDetails(feature));
+        list.append(card);
+      }
+    }
 
     function classifyWarning(properties = {}) {
       const text = Object.entries(properties)
@@ -204,10 +329,19 @@
           throw new Error("Warnings endpoint did not return a GeoJSON FeatureCollection.");
         }
 
+        const now = Date.now();
+        data.features = data.features.filter(feature => {
+          const p = feature.properties || {};
+          const effective = parseWarningTime(p.effective);
+          const expires = parseWarningTime(p.expires);
+          return (effective === null || effective <= now) && (expires === null || expires > now);
+        });
         for (const feature of data.features) {
           feature.properties = feature.properties || {};
           feature.properties._tws_warning_type = classifyWarning(feature.properties);
         }
+        activeWarnings = data.features;
+        renderAlertsList();
 
         const sourceId = "tws-active-warnings";
         if (outlookMap.getSource(sourceId)) {
@@ -290,6 +424,7 @@
           return acc;
         }, {});
         status.textContent = `Active warnings: ${data.features.length} · Severe thunderstorm warnings: ${counts["severe-warning"] || 0} · Tornado warnings: ${counts["tornado-warning"] || 0} · Updated ${new Date().toLocaleTimeString()}`;
+        renderAlertsList();
       } catch (error) {
         console.error("Warning overlay error:", error);
         status.textContent = `Warnings unavailable: ${error.message}`;
@@ -313,6 +448,48 @@
         loadWarnings();
         warningRefreshTimer = setInterval(loadWarnings, 5 * 60 * 1000);
       });
+      for (const layerId of ["tws-warning-fill","tws-warning-severe-halo","tws-warning-severe-outline","tws-warning-watch-outline","tws-warning-tornado-outline","tws-warning-sws-outline","tws-warning-marine-outline","tws-warning-other-outline"]) {
+        outlookMap.on("click", layerId, event => {
+          const feature = event.features && event.features[0];
+          if (!feature) return;
+          if (currentWarningPopup) currentWarningPopup.remove();
+          const p = feature.properties || {};
+          const popup = document.createElement("div");
+          popup.className = "warning-popup";
+          const head = document.createElement("div");
+          head.className = "warning-popup-head";
+          const title = document.createElement("h3");
+          title.textContent = warningTypeName(p);
+          const close = document.createElement("button");
+          close.className = "warning-popup-close";
+          close.type = "button";
+          close.textContent = "×";
+          close.setAttribute("aria-label", "Close warning");
+          close.addEventListener("click", () => currentWarningPopup?.remove());
+          head.append(title, close);
+          popup.append(head);
+          for (const item of warningHazards(p)) {
+            const line = document.createElement("p");
+            line.textContent = item;
+            popup.append(line);
+          }
+          const expiry = document.createElement("p");
+          expiry.textContent = "Expiry: " + remainingWarningTime(p.expires);
+          const effective = document.createElement("p");
+          effective.textContent = "Effective: " + formatWarningTime(p.effective);
+          const more = document.createElement("button");
+          more.className = "warning-more";
+          more.type = "button";
+          more.textContent = "☰";
+          more.setAttribute("aria-label", "View full warning text");
+          more.addEventListener("click", () => openWarningDetails({properties:p}));
+          popup.append(expiry, effective, more);
+          currentWarningPopup = new maplibregl.Popup({closeButton:false,closeOnClick:false,maxWidth:"320px"})
+            .setLngLat(event.lngLat).setDOMContent(popup).addTo(outlookMap);
+        });
+        outlookMap.on("mouseenter", layerId, () => { outlookMap.getCanvas().style.cursor = "pointer"; });
+        outlookMap.on("mouseleave", layerId, () => { outlookMap.getCanvas().style.cursor = ""; });
+      }
       outlookMap.on("error", event => {
         console.warn("Outlook map error:", event.error || event);
         document.getElementById("outlook-status").textContent = "Map service error. Check the MapTiler key or connection.";
