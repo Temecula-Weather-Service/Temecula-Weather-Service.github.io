@@ -50,6 +50,10 @@
     .outlook-controls .spacer { flex:1; }
     #outlook-map { width:100%; height:min(68vh,650px); min-height:390px; background:#20252b; }
     #outlook-status { padding:7px 10px; margin:0; color:#555; font-size:12px; }
+    .spc-summary { margin:0 10px 10px; padding:12px 14px; border:1px solid #c8c8c8; border-radius:5px; background:#f7f8fa; color:#17202a; }
+    .spc-summary h2 { margin:0 0 6px; font-size:15px; }
+    .spc-summary p { margin:5px 0; font-size:13px; line-height:1.45; }
+    .spc-summary .summary-note { color:#555; font-size:11px; }
     .maplibregl-ctrl-attrib { font-size:10px; }
     @media (max-width:600px) {
       .coming-soon { min-height:151px; }
@@ -92,6 +96,11 @@
         <button type="button" data-day="3">Day 3</button>
       </div>
       <div id="outlook-map" aria-label="SPC convective outlook map"></div>
+      <section class="spc-summary" aria-live="polite" aria-atomic="true">
+        <h2 id="spc-summary-title">Plain-language outlook summary</h2>
+        <p id="spc-summary-text">Choose a day and outlook type to see a simple explanation of the SPC forecast.</p>
+        <p class="summary-note" id="spc-summary-note">Summary is generated from the SPC outlook polygons currently displayed. It does not identify fronts or predict specific storm locations.</p>
+      </section>
       <p id="warning-status" role="status" style="padding:6px 10px;margin:0;color:#555;font-size:12px">Loading active weather warnings...</p>
       <div class="outlook-controls" aria-label="Outlook type">
         <button type="button" data-type="categorical" class="active">Categorical</button>
@@ -537,6 +546,54 @@
       });
     }
 
+    function updateSpcSummary(day, type, features) {
+      const title = document.getElementById("spc-summary-title");
+      const output = document.getElementById("spc-summary-text");
+      const note = document.getElementById("spc-summary-note");
+      title.textContent = `Day ${day} · ${type === "categorical" ? "Thunderstorm risk" : type.charAt(0).toUpperCase() + type.slice(1) + " outlook"}`;
+      if (!features.length) {
+        output.textContent = "The SPC map currently has no outlook areas for this selection. That means no mapped risk area is shown in this product; it does not guarantee that storms cannot occur.";
+        note.textContent = "Based on the SPC data currently displayed.";
+        return;
+      }
+      const labels = features.map(f => String(f.properties?.LABEL ?? f.properties?.label ?? "").trim()).filter(Boolean);
+      const normalized = labels.map(x => x.toLowerCase());
+      const riskOrder = ["high", "moderate", "enhanced", "slight", "marginal", "general thunderstorm", "thunderstorm"];
+      const found = riskOrder.find(x => normalized.some(v => v.includes(x)));
+      const percentValues = labels.flatMap(label => (label.match(/\d+(?:\.\d+)?\s*%/g) || []).map(v => Number(v.replace("%","").trim()))).filter(Number.isFinite);
+      const maxPercent = percentValues.length ? Math.max(...percentValues) : null;
+      const riskNames = {
+        high:"High risk", moderate:"Moderate risk", enhanced:"Enhanced risk",
+        slight:"Slight risk", marginal:"Marginal risk",
+        "general thunderstorm":"general thunderstorm area", thunderstorm:"thunderstorm area"
+      };
+      let description = "";
+      if (type === "categorical") {
+        if (found) {
+          const human = riskNames[found];
+          const meaning = found === "high" ? "A widespread severe-weather event is possible, and especially dangerous storms may occur." :
+            found === "moderate" ? "Numerous severe storms may occur, including some that could be intense." :
+            found === "enhanced" ? "Severe storms are possible, and a few could become significant." :
+            found === "slight" ? "Scattered severe storms are possible." :
+            found === "marginal" ? "A few isolated severe storms are possible." :
+            "Thunderstorms are expected or possible, but the mapped area is not a severe-risk category.";
+          description = `The highest category found in the displayed SPC polygons is ${human}. In simple terms, ${meaning}`;
+        } else {
+          description = "The SPC has mapped thunderstorm outlook areas, but this product's attributes did not provide a recognizable risk label. Check the map for the highlighted areas.";
+        }
+      } else if (maxPercent !== null) {
+        description = `The highest probability label found is ${maxPercent}%. This percentage describes the SPC's probability for ${type} within 25 miles of a point, not the chance that every location in the shaded area will experience it.`;
+        if (type === "tornado") description += " The tornado outlook concerns the possibility of a tornado occurring.";
+        if (type === "wind") description += " The wind outlook concerns damaging thunderstorm wind.";
+        if (type === "hail") description += " The hail outlook concerns severe-size hail.";
+      } else {
+        description = `The SPC has drawn ${features.length} ${type} outlook area(s). The map shows where this hazard is forecast, but the returned data did not include a readable probability label.`;
+      }
+      const dayText = day === 1 ? "within the Day 1 forecast period" : day === 2 ? "during the Day 2 forecast period" : "during the Day 3 forecast period";
+      output.textContent = `${description} This outlook applies ${dayText}. The shaded areas show the forecast risk region, not a guaranteed storm track or a prediction that every place inside it will see severe weather.`;
+      note.textContent = "Automatically translated from SPC map attributes. A cold front or specific city-to-city impact is only mentioned when supported by additional forecast data.";
+    }
+
     async function addSpcLayer(day, type, seq) {
       const ids = layerIds[day];
       const layerList = type === "probabilistic"
@@ -593,6 +650,7 @@
         id:"spc-outline", type:"line", source:sourceId,
         paint:{ "line-color":outlineExpression, "line-width":1.1, "line-opacity":1 }
       });
+      updateSpcSummary(day, type, geojson.features || []);
       const count = geojson.features?.length || 0;
       document.getElementById("outlook-status").textContent =
         `SPC Day ${day} ${type === "probabilistic" ? "probabilistic" : type} outlook · ${count} polygons · official NOAA/SPC colors`;
