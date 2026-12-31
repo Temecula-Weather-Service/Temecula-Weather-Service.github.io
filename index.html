@@ -76,7 +76,8 @@
       </div>
       <div id="outlook-map" aria-label="SPC convective outlook map"></div>
       <div class="outlook-controls" aria-label="Outlook type">
-        <button type="button" data-type="tornado" class="active">Tornado</button>
+        <button type="button" data-type="categorical" class="active">Categorical</button>
+        <button type="button" data-type="tornado">Tornado</button>
         <button type="button" data-type="wind">Wind</button>
         <button type="button" data-type="hail">Hail</button>
         <button type="button" data-type="probabilistic">Probabilistic</button>
@@ -174,7 +175,7 @@
     let outlookMap = null;
     let outlookLoaded = false;
     let selectedDay = 1;
-    let selectedType = "tornado";
+    let selectedType = "categorical";
     let requestNumber = 0;
 
     function initOutlookMap() {
