@@ -473,7 +473,7 @@
       alertsMap = new maplibregl.Map({
         container:"alerts-map",
         style:`https://api.maptiler.com/maps/satellite/style.json?key=${mapKey}`,
-        center:[-117.5,34.1], zoom:6.2, minZoom:3, maxZoom:13
+        center:[-98.5,38.5], zoom:3.5, minZoom:2, maxZoom:13
       });
       alertsMap.addControl(new maplibregl.NavigationControl(),"top-right");
       alertsMap.addControl(new maplibregl.ScaleControl({unit:"imperial"}),"bottom-left");
@@ -481,6 +481,7 @@
         alertsMapLoaded=true;
         syncWarningMap(alertsMap,{type:"FeatureCollection",features:activeWarnings},"alerts");
         setTimeout(()=>alertsMap.resize(),80);
+        if (!warningRefreshTimer) warningRefreshTimer = setInterval(loadWarnings, 5 * 60 * 1000);
         loadWarnings();
       });
       alertsMap.on("error",event=>console.warn("Alerts map error:",event.error||event));
@@ -509,7 +510,18 @@
         renderAlertsList();
 
         syncWarningMap(outlookMap, data, "outlook");
-        if (alertsMapLoaded) syncWarningMap(alertsMap, data, "alerts");
+        if (alertsMapLoaded) {
+          syncWarningMap(alertsMap, data, "alerts");
+          if (data.features.length) {
+            const bounds = new maplibregl.LngLatBounds();
+            const addCoords = coords => {
+              if (typeof coords[0] === "number" && typeof coords[1] === "number") bounds.extend(coords);
+              else coords.forEach(addCoords);
+            };
+            for (const feature of data.features) if (feature.geometry?.coordinates) addCoords(feature.geometry.coordinates);
+            if (!bounds.isEmpty()) alertsMap.fitBounds(bounds,{padding:45,maxZoom:8,duration:500});
+          }
+        }
 
         const counts = data.features.reduce((acc, feature) => {
           const type = feature.properties?._tws_warning_type || "other-warning";
@@ -539,7 +551,7 @@
         outlookLoaded = true;
         loadOutlook();
         loadWarnings();
-        warningRefreshTimer = setInterval(loadWarnings, 5 * 60 * 1000);
+        if (!warningRefreshTimer) warningRefreshTimer = setInterval(loadWarnings, 5 * 60 * 1000);
       });
 
       outlookMap.on("error", event => {
