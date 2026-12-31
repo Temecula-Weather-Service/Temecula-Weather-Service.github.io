@@ -168,7 +168,7 @@
     const layerIds = {
       1: { categorical:1, tornado:3, hail:5, wind:7 },
       2: { categorical:9, tornado:11, hail:13, wind:15 },
-      3: { categorical:17, tornado:19, hail:19, wind:19 }
+      3: { categorical:17, tornado:17, hail:17, wind:17, probabilistic:19 }
     };
     const mapKey = "BWnaTi4zS1Ltf0L1UPmr";
     let outlookMap = null;
@@ -215,9 +215,11 @@
 
     async function addSpcLayer(day, type, seq) {
       const ids = layerIds[day];
-      const layerId = type === "probabilistic" ? (day === 3 ? ids.categorical : ids.tornado) : ids[type];
-      const url = `${SPC}/${layerId}/query?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson`;
-      const geojson = await getJson(url);
+      const layerList = type === "probabilistic" ? (day === 3 ? [ids.probabilistic] : [ids.tornado, ids.hail, ids.wind]) : [ids[type]];
+      const collections = await Promise.all(layerList.map(layerId =>
+        getJson(`${SPC}/${layerId}/query?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson`)
+      ));
+      const geojson = { type:"FeatureCollection", features:collections.flatMap(item => item.features || []) };
       if (seq !== requestNumber) return;
       const sourceId = "spc-outlook";
       if (outlookMap.getLayer("spc-fill")) outlookMap.removeLayer("spc-fill");
@@ -234,8 +236,7 @@
             "30", "#f0a000", "30%", "#f0a000", "45", "#e00000", "45%", "#e00000",
             "60", "#ff00ff", "60%", "#ff00ff", "#00a650"]
         : ["match", ["to-number", ["get", dnField || "dn"]],
-            2, "#c1e9c1", 3, "#66a366", 4, "#ffff00", 5, "#e6c000",
-            6, "#e69800", 7, "#ff0000", 8, "#ff00ff", 9, "#a000a0", "#c1e9c1"];
+            2, "#c1e9c1", 3, "#66a366", 4, "#ffff00", 5, "#e69800", 6, "#ff0000", 7, "#ff00ff", "#c1e9c1"];
       outlookMap.addLayer({
         id:"spc-fill", type:"fill", source:sourceId,
         paint:{ "fill-color":color, "fill-opacity":0.42 }
