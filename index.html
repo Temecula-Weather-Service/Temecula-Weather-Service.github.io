@@ -321,6 +321,53 @@
       return "other-warning";
     }
 
+
+    function bindWarningInteractions() {
+      const layerIds = ["tws-warning-fill","tws-warning-severe-halo","tws-warning-severe-outline","tws-warning-watch-outline","tws-warning-tornado-outline","tws-warning-sws-outline","tws-warning-marine-outline","tws-warning-other-outline"];
+      for (const layerId of layerIds) {
+        outlookMap.on("click", layerId, event => {
+          const feature = event.features && event.features[0];
+          if (!feature) return;
+          if (currentWarningPopup) currentWarningPopup.remove();
+          const p = feature.properties || {};
+          const popup = document.createElement("div");
+          popup.className = "warning-popup";
+          const head = document.createElement("div");
+          head.className = "warning-popup-head";
+          const title = document.createElement("h3");
+          title.textContent = warningTypeName(p);
+          const close = document.createElement("button");
+          close.className = "warning-popup-close";
+          close.type = "button";
+          close.textContent = "×";
+          close.setAttribute("aria-label", "Close warning");
+          close.addEventListener("click", () => currentWarningPopup?.remove());
+          head.append(title, close);
+          popup.append(head);
+          for (const item of warningHazards(p)) {
+            const line = document.createElement("p");
+            line.textContent = item;
+            popup.append(line);
+          }
+          const expiry = document.createElement("p");
+          expiry.textContent = "Expiry: " + remainingWarningTime(p.expires);
+          const effective = document.createElement("p");
+          effective.textContent = "Effective: " + formatWarningTime(p.effective);
+          const more = document.createElement("button");
+          more.className = "warning-more";
+          more.type = "button";
+          more.textContent = "☰";
+          more.setAttribute("aria-label", "View full warning text");
+          more.addEventListener("click", () => openWarningDetails({properties:p}));
+          popup.append(expiry, effective, more);
+          currentWarningPopup = new maplibregl.Popup({closeButton:false,closeOnClick:false,maxWidth:"320px"})
+            .setLngLat(event.lngLat).setDOMContent(popup).addTo(outlookMap);
+        });
+        outlookMap.on("mouseenter", layerId, () => { outlookMap.getCanvas().style.cursor = "pointer"; });
+        outlookMap.on("mouseleave", layerId, () => { outlookMap.getCanvas().style.cursor = ""; });
+      }
+    }
+
     async function loadWarnings() {
       const status = document.getElementById("warning-status");
       try {
@@ -415,7 +462,8 @@
             source:sourceId,
             filter:["==",["get","_tws_warning_type"],"other-warning"],
             paint:{"line-color":"#ffd54f","line-width":1.8,"line-opacity":0.95}
-          });
+            bindWarningInteractions();
+        });
         }
 
         const counts = data.features.reduce((acc, feature) => {
@@ -448,48 +496,7 @@
         loadWarnings();
         warningRefreshTimer = setInterval(loadWarnings, 5 * 60 * 1000);
       });
-      for (const layerId of ["tws-warning-fill","tws-warning-severe-halo","tws-warning-severe-outline","tws-warning-watch-outline","tws-warning-tornado-outline","tws-warning-sws-outline","tws-warning-marine-outline","tws-warning-other-outline"]) {
-        outlookMap.on("click", layerId, event => {
-          const feature = event.features && event.features[0];
-          if (!feature) return;
-          if (currentWarningPopup) currentWarningPopup.remove();
-          const p = feature.properties || {};
-          const popup = document.createElement("div");
-          popup.className = "warning-popup";
-          const head = document.createElement("div");
-          head.className = "warning-popup-head";
-          const title = document.createElement("h3");
-          title.textContent = warningTypeName(p);
-          const close = document.createElement("button");
-          close.className = "warning-popup-close";
-          close.type = "button";
-          close.textContent = "×";
-          close.setAttribute("aria-label", "Close warning");
-          close.addEventListener("click", () => currentWarningPopup?.remove());
-          head.append(title, close);
-          popup.append(head);
-          for (const item of warningHazards(p)) {
-            const line = document.createElement("p");
-            line.textContent = item;
-            popup.append(line);
-          }
-          const expiry = document.createElement("p");
-          expiry.textContent = "Expiry: " + remainingWarningTime(p.expires);
-          const effective = document.createElement("p");
-          effective.textContent = "Effective: " + formatWarningTime(p.effective);
-          const more = document.createElement("button");
-          more.className = "warning-more";
-          more.type = "button";
-          more.textContent = "☰";
-          more.setAttribute("aria-label", "View full warning text");
-          more.addEventListener("click", () => openWarningDetails({properties:p}));
-          popup.append(expiry, effective, more);
-          currentWarningPopup = new maplibregl.Popup({closeButton:false,closeOnClick:false,maxWidth:"320px"})
-            .setLngLat(event.lngLat).setDOMContent(popup).addTo(outlookMap);
-        });
-        outlookMap.on("mouseenter", layerId, () => { outlookMap.getCanvas().style.cursor = "pointer"; });
-        outlookMap.on("mouseleave", layerId, () => { outlookMap.getCanvas().style.cursor = ""; });
-      }
+
       outlookMap.on("error", event => {
         console.warn("Outlook map error:", event.error || event);
         document.getElementById("outlook-status").textContent = "Map service error. Check the MapTiler key or connection.";
