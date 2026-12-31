@@ -220,8 +220,14 @@
       }
       if (which === "alerts") {
         if (!alertsMap) initAlertsMap();
-        else setTimeout(() => alertsMap.resize(), 80);
+        setTimeout(() => {
+          if (alertsMap) {
+            alertsMap.resize();
+            if (alertsMap.isStyleLoaded()) syncWarningMap(alertsMap,{type:"FeatureCollection",features:activeWarnings},"alerts");
+          }
+        }, 150);
         renderAlertsList();
+        loadWarnings();
       }
     }
     forecastTab.addEventListener("click", () => selectTab("forecast"));
@@ -418,7 +424,17 @@
     }
 
     function syncWarningMap(map, data, prefix) {
-      if (!map || !map.isStyleLoaded()) return;
+      if (!map) return;
+      if (!map.isStyleLoaded()) {
+        if (map._twsWarningSyncPending !== prefix) {
+          map._twsWarningSyncPending = prefix;
+          map.once("style.load", () => {
+            map._twsWarningSyncPending = null;
+            syncWarningMap(map,{type:"FeatureCollection",features:activeWarnings},prefix);
+          });
+        }
+        return;
+      }
       const sourceId = `tws-active-warnings-${prefix}`;
       const ids = {
         fill:`tws-${prefix}-warning-fill`, halo:`tws-${prefix}-warning-halo`,
@@ -479,10 +495,12 @@
       alertsMap.addControl(new maplibregl.ScaleControl({unit:"imperial"}),"bottom-left");
       alertsMap.on("load",()=>{
         alertsMapLoaded=true;
+        setTimeout(()=>alertsMap.resize(),100);
         syncWarningMap(alertsMap,{type:"FeatureCollection",features:activeWarnings},"alerts");
-        setTimeout(()=>alertsMap.resize(),80);
-        if (!warningRefreshTimer) warningRefreshTimer = setInterval(loadWarnings, 5 * 60 * 1000);
-        loadWarnings();
+      });
+      alertsMap.on("style.load",()=>{
+        alertsMapLoaded=true;
+        syncWarningMap(alertsMap,{type:"FeatureCollection",features:activeWarnings},"alerts");
       });
       alertsMap.on("error",event=>console.warn("Alerts map error:",event.error||event));
     }
