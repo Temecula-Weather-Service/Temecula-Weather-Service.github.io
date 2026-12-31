@@ -188,7 +188,10 @@
         else setTimeout(() => outlookMap.resize(), 80);
         if (!outlookLoaded) loadOutlook();
       }
-      if (which === "alerts") renderAlertsList();
+      if (which === "alerts") {
+        renderAlertsList();
+        if (!outlookMap) initOutlookMap();
+      }
     }
     forecastTab.addEventListener("click", () => selectTab("forecast"));
     outlookTab.addEventListener("click", () => selectTab("outlook"));
